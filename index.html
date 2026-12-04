@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sterrenjager</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: arcade-avontuur, spannend maar vriendelijk
+   IDEA: een arcadekast: het spel zit in een ingelijst scherm met een bedieningspaneel eronder
+   PICTURE: het speelveld zelf, zo groot mogelijk, sterrenhemel met nevel
+   COLOUR and TYPE: diep ruimteblauw, cyaan schip, amber vuur; Chakra Petch
+   LAYOUT: korte titel, scherm, knoppen/uitleg eronder; op telefoon vult het scherm de breedte */
+:root{color-scheme:dark;--bg:#070a1c;--kast:#121735;--rand:#2a3170;--ink:#e8ecff;--zacht:#9aa3d6;--cyaan:#50dcff;--amber:#ffc850}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(ellipse at 50% 0%,#1b2260 0%,var(--bg) 60%);color:var(--ink);font:16px/1.5 "Chakra Petch",system-ui,sans-serif;min-height:100vh;overflow-x:clip}
+main{max-width:860px;margin:0 auto;padding:clamp(12px,3vw,32px) max(3vw,10px)}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:0 0 12px;letter-spacing:.02em;color:var(--cyaan);text-shadow:0 0 18px #50dcff66}
+.kast{background:linear-gradient(#1a2050,var(--kast));border:2px solid var(--rand);border-radius:18px;padding:clamp(8px,1.6vw,16px);box-shadow:0 20px 60px #0008,inset 0 1px 0 #ffffff22}
+.scherm{position:relative;aspect-ratio:4/3;border-radius:10px;overflow:hidden;background:#05071a;box-shadow:inset 0 0 0 2px #000,0 0 30px #50dcff22}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+.paneel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:12px}
+button{font:inherit;font-weight:700;font-size:16px;min-height:44px;padding:0 18px;border-radius:10px;border:2px solid var(--rand);background:#1d2458;color:var(--ink);cursor:pointer}
+button:hover{background:#28307a}button:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+button.hoofd{background:var(--amber);color:#1a1300;border-color:#ffdf8a}
+.uitleg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px 28px;margin-top:22px;color:var(--zacht);font-size:15px}
+.uitleg h2{font-size:17px;color:var(--ink);margin:0 0 6px}
+.uitleg ul{margin:0;padding-left:18px}
+kbd{font:inherit;font-weight:700;color:var(--ink);background:#1d2458;border:1px solid var(--rand);border-radius:5px;padding:0 6px}
+.pu{font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<h1>Sterrenjager</h1>
+<div class="kast">
+  <div class="scherm"><canvas id="c" width="800" height="600" aria-label="Speelveld"></canvas></div>
+  <div class="paneel">
+    <button class="hoofd" id="start">Start</button>
+    <button id="pauze">Pauze</button>
+  </div>
+</div>
+<div class="uitleg">
+  <div><h2>Besturing</h2><ul>
+    <li><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> of <kbd>WASD</kbd> bewegen</li>
+    <li><kbd>Spatie</kbd> schieten (ingedrukt houden)</li>
+    <li><kbd>P</kbd> pauze, <kbd>Enter</kbd> starten</li>
+    <li>Telefoon: sleep je vinger over het scherm, het schip schiet vanzelf</li></ul></div>
+  <div><h2>Power-ups</h2><ul>
+    <li><span class="pu" style="color:#5ae678">S</span> schild, 10 seconden</li>
+    <li><span class="pu" style="color:#be6eff">3</span> drievoudig schot, 10 seconden</li>
+    <li><span class="pu" style="color:#f04646">+</span> extra leven (max. 5)</li>
+    <li>Elke 500 punten: nieuw level, alles sneller</li></ul></div>
+</div>
+</main>
+<script>
+{
+const W = 800, H = 600, TAU = Math.PI * 2;
+const cv = document.getElementById('c'), cx = cv.getContext('2d');
+const kl = {cyaan:'#50dcff', geel:'#ffdc50', oranje:'#ff8c28', rood:'#f04646', groen:'#5ae678', paars:'#be6eff', wit:'#f0f0fa', grijs:'#8c8ca0'};
+const PU = {schild:[kl.groen,'S'], drie:[kl.paars,'3'], leven:[kl.rood,'+']};
+const rnd = (a, b) => a + Math.random() * (b - a);
+const raakt = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r;
+
+let record = 0;
+try { record = +localStorage.getItem('sterrenjager-record') || 0; } catch (e) {}
+const bewaarRecord = () => { try { localStorage.setItem('sterrenjager-record', record); } catch (e) {} };
+
+// achtergrond: sterren + nevel (één keer getekend)
+const sterren = Array.from({length: 140}, () => ({x: rnd(0, W), y: rnd(0, H), v: rnd(.4, 3)}));
+const nevel = document.createElement('canvas'); nevel.width = W; nevel.height = H;
+{ const n = nevel.getContext('2d');
+  for (const [x, y, r, c] of [[180,140,260,'#5a2a8a'],[640,380,300,'#14507a'],[420,560,220,'#7a2a5a']]) {
+    const g = n.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, c + '55'); g.addColorStop(1, c + '00');
+    n.fillStyle = g; n.fillRect(0, 0, W, H); } }
+
+const toets = {};
+let toestand = 'menu', tijd = 0, s;
+
+function nieuwSpel() {
+  s = {sp: {x: W/2, y: H-70, r: 16, herlaad: 0, levens: 3, onkw: 0, schild: 0, drie: 0},
+       kogels: [], met: [], pu: [], deel: [], score: 0, level: 1, melding: 120, spawn: 0, schud: 0, nieuwRecord: false};
+}
+nieuwSpel();
+
+function meteoriet(x, y, g) {
+  g = g || [3,3,2,2,1][Math.floor(Math.random()*5)];
+  const r = {1:12, 2:22, 3:34}[g], basis = 1.5 + s.level * .35;
+  return {g, r, x: x ?? rnd(r, W-r), y: y ?? -r, vy: rnd(basis, basis+1.5) * (g === 1 ? 1.3 : 1), vx: rnd(-1.2, 1.2),
+          hoek: rnd(0, TAU), draai: rnd(-.05, .05), levens: g,
+          vorm: Array.from({length: 10}, (_, i) => [rnd(.75, 1.1), i / 10 * TAU]),
+          kraters: Array.from({length: g + 1}, () => [rnd(0, TAU), rnd(.1, .55), rnd(.12, .22)])};
+}
+function explosie(x, y, kleur, n) {
+  for (let i = 0; i < n; i++) { const a = rnd(0, TAU), v = rnd(1, 5);
+    s.deel.push({x, y, vx: Math.cos(a)*v, vy: Math.sin(a)*v, leven: rnd(20, 40)|0, kleur}); }
+}
+function schiet() {
+  const p = s.sp; if (p.herlaad) return; p.herlaad = 10;
+  for (const h of p.drie ? [-.2, 0, .2] : [0]) s.kogels.push({x: p.x, y: p.y-18, vx: Math.sin(h)*10, vy: -Math.cos(h)*10, r: 3});
+}
+
+// ---------- logica
+function update() {
+  const p = s.sp;
+  const t = k => toets[k] ? 1 : 0;
+  let dx = (t('ArrowRight')||t('d')) - (t('ArrowLeft')||t('a')), dy = (t('ArrowDown')||t('s')) - (t('ArrowUp')||t('w'));
+  if (dx && dy) { dx *= .707; dy *= .707; }
+  if (aanraak) { const ax = aanraak.x - p.x, ay = aanraak.y - 40 - p.y, d = Math.hypot(ax, ay);
+    if (d > 4) { dx = ax / Math.max(d, 6); dy = ay / Math.max(d, 6); } }
+  p.x = Math.max(p.r, Math.min(W-p.r, p.x + dx*6));
+  p.y = Math.max(H*.4, Math.min(H-p.r, p.y + dy*6));
+  for (const k of ['herlaad','onkw','schild','drie']) p[k] = Math.max(0, p[k]-1);
+  if (toets[' '] || aanraak) schiet();
+
+  if (--s.spawn <= 0) { s.met.push(meteoriet()); s.spawn = Math.max(15, 70 - s.level*6); }
+  for (const k of s.kogels) { k.x += k.vx; k.y += k.vy; }
+  for (const m of s.met) { m.x += m.vx; m.y += m.vy; m.hoek += m.draai; if (m.x < m.r || m.x > W-m.r) m.vx *= -1; }
+  for (const u of s.pu) u.y += 2;
+  for (const d of s.deel) { d.x += d.vx; d.y += d.vy; d.vx *= .95; d.vy *= .95; d.leven--; }
+  s.kogels = s.kogels.filter(k => k.y > -10 && k.x > -10 && k.x < W+10);
+  s.met = s.met.filter(m => m.y < H + m.r);
+  s.pu = s.pu.filter(u => u.y < H + 20);
+  s.deel = s.deel.filter(d => d.leven > 0);
+
+  const nieuw = [];
+  for (const m of s.met) {
+    const i = s.kogels.findIndex(k => raakt(k, m));
+    if (i >= 0) { const k = s.kogels.splice(i, 1)[0]; m.levens--; explosie(k.x, k.y, kl.geel, 5); }
+    if (m.levens <= 0) {
+      s.score += {1:30, 2:20, 3:10}[m.g] * s.level;
+      explosie(m.x, m.y, kl.oranje, 10 + m.g*8);
+      if (m.g > 1) { const a = meteoriet(m.x, m.y, m.g-1), b = meteoriet(m.x, m.y, m.g-1);
+        a.vx = -Math.abs(a.vx)-1; b.vx = Math.abs(b.vx)+1; nieuw.push(a, b); }
+      if (Math.random() < .08) { const r = Math.random()*9;
+        s.pu.push({x: m.x, y: m.y, r: 12, soort: r < 4 ? 'schild' : r < 8 ? 'drie' : 'leven'}); }
+    }
+  }
+  s.met = s.met.filter(m => m.levens > 0).concat(nieuw);
+
+  for (const m of [...s.met]) {
+    if (!raakt(m, p)) continue;
+    if (p.schild) { s.met.splice(s.met.indexOf(m), 1); explosie(m.x, m.y, kl.groen, 15); s.score += 5; }
+    else if (!p.onkw) {
+      s.met.splice(s.met.indexOf(m), 1); p.levens--; p.onkw = 120; s.schud = 20;
+      explosie(p.x, p.y, kl.cyaan, 40);
+      if (p.levens <= 0) { eindeSpel(); return; }
+    }
+  }
+  for (const u of [...s.pu]) {
+    if (!raakt(u, p)) continue;
+    s.pu.splice(s.pu.indexOf(u), 1);
+    if (u.soort === 'leven') p.levens = Math.min(5, p.levens+1); else p[u.soort] = 600;
+    explosie(u.x, u.y, PU[u.soort][0], 15);
+  }
+  const lv = 1 + Math.floor(s.score / 500);
+  if (lv > s.level) { s.level = lv; s.melding = 120; }
+  s.melding = Math.max(0, s.melding-1); s.schud = Math.max(0, s.schud-1);
+}
+function eindeSpel() {
+  toestand = 'gameover'; aanraak = null;
+  if (s.score > record) { record = s.score; s.nieuwRecord = true; bewaarRecord(); }
+}
+
+// ---------- tekenen
+function tekst(t, x, y, grootte, kleur, uitlijn = 'center') {
+  cx.font = `700 ${grootte}px "Chakra Petch", system-ui, sans-serif`;
+  cx.textAlign = uitlijn; cx.textBaseline = 'middle'; cx.fillStyle = kleur; cx.fillText(t, x, y);
+}
+function schip(x, y, schaal = 1) {
+  cx.save(); cx.translate(x, y); cx.scale(schaal, schaal);
+  const vlam = 9 + 5 * Math.sin(tijd * .5);
+  let g = cx.createLinearGradient(0, 12, 0, 12+vlam);
+  g.addColorStop(0, '#fff3b0'); g.addColorStop(.4, kl.oranje); g.addColorStop(1, '#ff3c1400');
+  cx.fillStyle = g; cx.beginPath(); cx.moveTo(-7, 11); cx.lineTo(7, 11); cx.lineTo(0, 12+vlam); cx.fill();
+  g = cx.createLinearGradient(-16, 0, 16, 0); g.addColorStop(0, '#1f7fa8'); g.addColorStop(.5, '#9cf0ff'); g.addColorStop(1, '#1f7fa8');
+  cx.fillStyle = g; cx.beginPath(); cx.moveTo(0, -20); cx.lineTo(-17, 14); cx.lineTo(0, 7); cx.lineTo(17, 14); cx.closePath(); cx.fill();
+  cx.strokeStyle = '#e6fbff'; cx.lineWidth = 1.2; cx.stroke();
+  cx.fillStyle = '#0a2a44'; cx.beginPath(); cx.ellipse(0, -3, 4, 7, 0, 0, TAU); cx.fill();
+  cx.fillStyle = '#bff6ff'; cx.beginPath(); cx.ellipse(-1, -5, 1.6, 3, 0, 0, TAU); cx.fill();
+  cx.restore();
+}
+function teken() {
+  cx.save();
+  if (s.schud) cx.translate(rnd(-6, 6), rnd(-6, 6));
+  cx.fillStyle = '#05071a'; cx.fillRect(-10, -10, W+20, H+20);
+  cx.drawImage(nevel, 0, 0);
+  for (const st of sterren) { const a = st.v / 3; cx.fillStyle = `rgba(240,240,250,${a})`;
+    cx.fillRect(st.x, st.y, st.v > 2 ? 2 : 1, st.v > 2 ? 2 : 1); }
+
+  if (toestand !== 'menu') {
+    for (const d of s.deel) { cx.globalAlpha = Math.min(1, d.leven/25); cx.fillStyle = d.kleur;
+      cx.beginPath(); cx.arc(d.x, d.y, Math.max(1, d.leven/12), 0, TAU); cx.fill(); }
+    cx.globalAlpha = 1;
+    cx.strokeStyle = kl.geel; cx.lineWidth = 3; cx.lineCap = 'round';
+    for (const k of s.kogels) { cx.beginPath(); cx.moveTo(k.x, k.y); cx.lineTo(k.x-k.vx, k.y-k.vy); cx.stroke(); }
+    for (const m of s.met) {
+      cx.save(); cx.translate(m.x, m.y); cx.rotate(m.hoek);
+      const g = cx.createRadialGradient(-m.r*.35, -m.r*.35, 1, 0, 0, m.r*1.1);
+      g.addColorStop(0, '#b49a84'); g.addColorStop(1, '#4a3a32');
+      cx.fillStyle = g; cx.beginPath();
+      m.vorm.forEach(([r, a], i) => cx[i ? 'lineTo' : 'moveTo'](Math.cos(a)*m.r*r, Math.sin(a)*m.r*r));
+      cx.closePath(); cx.fill(); cx.strokeStyle = '#d2bca6'; cx.lineWidth = 1.5; cx.stroke();
+      cx.fillStyle = '#3a2c2588';
+      for (const [a, d, r] of m.kraters) { cx.beginPath(); cx.arc(Math.cos(a)*m.r*d, Math.sin(a)*m.r*d, m.r*r, 0, TAU); cx.fill(); }
+      cx.restore();
+    }
+    for (const u of s.pu) { const [c, l] = PU[u.soort];
+      cx.strokeStyle = c; cx.lineWidth = 2; cx.fillStyle = c + '22';
+      cx.beginPath(); cx.arc(u.x, u.y, 12 + 2*Math.sin(tijd*.15), 0, TAU); cx.fill(); cx.stroke();
+      tekst(l, u.x, u.y+1, 16, c); }
+    const p = s.sp;
+    if (toestand !== 'gameover' && !(p.onkw && Math.floor(p.onkw/5) % 2)) {
+      schip(p.x, p.y);
+      if (p.schild && (p.schild > 120 || Math.floor(p.schild/6) % 2)) {
+        cx.strokeStyle = kl.groen; cx.lineWidth = 2; cx.fillStyle = '#5ae67818';
+        cx.beginPath(); cx.arc(p.x, p.y, 27, 0, TAU); cx.fill(); cx.stroke(); }
+    }
+    // HUD
+    tekst(`SCORE ${s.score}`, 14, 20, 18, kl.wit, 'left');
+    tekst(`LEVEL ${s.level}`, 14, 44, 18, kl.geel, 'left');
+    tekst(`RECORD ${Math.max(record, s.score)}`, W/2, 20, 16, kl.grijs);
+    for (let i = 0; i < p.levens; i++) schip(W - 24 - i*28, 24, .55);
+    let y = 70;
+    for (const [k, c, n] of [['schild', kl.groen, 'SCHILD'], ['drie', kl.paars, 'TRIPLE']]) if (p[k]) {
+      tekst(n, 14, y, 14, c, 'left'); cx.fillStyle = c; cx.fillRect(84, y-4, p[k]/6, 8); y += 22; }
+    if (s.melding && toestand === 'spelen') tekst(`LEVEL ${s.level}`, W/2, H/2-40, 64, kl.geel);
+  }
+
+  if (toestand === 'menu') {
+    cx.save(); cx.shadowColor = kl.cyaan; cx.shadowBlur = 24;
+    tekst('STERRENJAGER', W/2, 170, 68, kl.cyaan); cx.restore();
+    schip(W/2, 290 + 6*Math.sin(tijd*.05), 2.2);
+    tekst(`Record: ${record}`, W/2, 400, 26, kl.geel);
+    if (Math.floor(tijd/30) % 2) tekst('Druk op ENTER of tik om te starten', W/2, 460, 24, kl.wit);
+  } else if (toestand === 'pauze') {
+    cx.fillStyle = '#05071aaa'; cx.fillRect(0, 0, W, H);
+    tekst('PAUZE', W/2, H/2-20, 64, kl.wit);
+    tekst('P of tik om verder te spelen', W/2, H/2+40, 22, kl.grijs);
+  } else if (toestand === 'gameover') {
+    cx.fillStyle = '#05071a88'; cx.fillRect(0, 0, W, H);
+    tekst('GAME OVER', W/2, 200, 68, kl.rood);
+    tekst(`Score: ${s.score}   Level: ${s.level}`, W/2, 290, 28, kl.wit);
+    if (s.nieuwRecord) tekst('NIEUW RECORD!', W/2, 336, 28, kl.geel);
+    tekst('ENTER of tik: opnieuw', W/2, 420, 22, kl.grijs);
+  }
+  cx.restore();
+}
+
+// ---------- invoer
+function start() { nieuwSpel(); toestand = 'spelen'; }
+function wisselPauze() { if (toestand === 'spelen') toestand = 'pauze'; else if (toestand === 'pauze') toestand = 'spelen'; }
+addEventListener('keydown', e => {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault();
+  toets[k] = 1;
+  if (k === 'Enter' && (toestand === 'menu' || toestand === 'gameover')) start();
+  else if (k === 'p' || (k === ' ' && toestand === 'pauze')) wisselPauze();
+  else if (k === 'Escape' && toestand !== 'menu') toestand = 'menu';
+});
+addEventListener('keyup', e => { toets[e.key.length === 1 ? e.key.toLowerCase() : e.key] = 0; });
+addEventListener('blur', () => { for (const k in toets) toets[k] = 0; if (toestand === 'spelen') toestand = 'pauze'; });
+
+let aanraak = null;
+const punt = e => { const b = cv.getBoundingClientRect(); return {x: (e.clientX - b.left) / b.width * W, y: (e.clientY - b.top) / b.height * H}; };
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault(); cv.focus();
+  if (toestand === 'menu' || toestand === 'gameover') { start(); return; }
+  if (toestand === 'pauze') { toestand = 'spelen'; return; }
+  if (e.pointerType !== 'mouse') { aanraak = punt(e); cv.setPointerCapture(e.pointerId); }
+  else toets[' '] = 1;
+});
+cv.addEventListener('pointermove', e => { if (aanraak) aanraak = punt(e); });
+const los = e => { aanraak = null; if (e.pointerType === 'mouse') toets[' '] = 0; };
+cv.addEventListener('pointerup', los); cv.addEventListener('pointercancel', los);
+
+document.getElementById('start').addEventListener('click', e => { start(); e.currentTarget.blur(); });
+document.getElementById('pauze').addEventListener('click', e => { wisselPauze(); e.currentTarget.blur(); });
+
+// ---------- hoofdlus (vaste 60 stappen per seconde)
+let vorige = performance.now(), opgespaard = 0;
+function lus(nu) {
+  opgespaard = Math.min(opgespaard + nu - vorige, 200); vorige = nu;
+  while (opgespaard >= 1000/60) {
+    opgespaard -= 1000/60;
+    const f = toestand === 'pauze' ? .3 : toestand === 'menu' ? .5 : 1 + (s.level-1)*.15;
+    for (const st of sterren) { st.y += st.v * f; if (st.y > H) { st.y = 0; st.x = rnd(0, W); } }
+    if (toestand === 'spelen') update();
+    tijd++;
+  }
+  teken();
+  requestAnimationFrame(lus);
+}
+requestAnimationFrame(lus);
+
+}
+</script>
+</body>
+</html>
